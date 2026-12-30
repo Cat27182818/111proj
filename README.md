@@ -177,6 +177,7 @@ docker compose ps                    # db、backend 应为 healthy，frontend �
 | Variable | `SSH_HOST_KEY` | 服务器 `known_hosts` 条目（如 `ssh-keyscan -t ed25519 <host>` 输出），用于严格校验主机指纹 |
 | Variable | `DEPLOY_PATH` | 服务器上项目目录（可选，默认 `/opt/text-lab`） |
 | Variable | `NEXT_PUBLIC_API_BASE_URL` | 前端构建时使用的公网 API 地址（线上建议同源地址，如 `http://<服务器IP>`，由 Nginx 反代 `/api/`） |
+| Variable | `IMAGE_REGISTRY` | 可选，部署时拉取镜像的地址前缀，默认 `ghcr.io`；服务器访问 GHCR 慢或被限制时可设为镜像站（如 `ghcr.nju.edu.cn`，要求 GHCR 包为 public），CI 仍会向 GHCR 推送 |
 
 ### 线上架构与服务器准备
 
@@ -196,6 +197,7 @@ docker compose ps                    # db、backend 应为 healthy，frontend �
   NEXT_PUBLIC_API_BASE_URL=http://<服务器IP或域名>
   ```
 - 云厂商安全组只需放行 `22` 与 `80`（启用 HTTPS 时再放行 `443`）；后端 8000 只绑定服务器回环地址，不对外暴露。
+- 服务器若位于中国大陆，Docker Hub 与 GHCR 的镜像层下载可能超时：给 Docker 配置镜像加速（如 `/etc/docker/daemon.json` 的 `registry-mirrors` 指向 `https://mirror.ccs.tencentyun.com`）以拉取 `postgres:16-alpine`；GHCR 拉取受限时把仓库 Variable `IMAGE_REGISTRY` 设为可用的 GHCR 镜像前缀（如 `ghcr.nju.edu.cn`，仅代理 public 包）。
 - 部署用户需能免密执行 `docker`（加入 `docker` 组）；GHCR 登录由 CI 每次部署时用 `GITHUB_TOKEN` 通过 SSH stdin 完成，无需在服务器保存长期令牌。
 - 前端若与后端跨站部署（不同站点），需把 `COOKIE_SAMESITE=none`、`COOKIE_SECURE=true`，并把前端完整来源加入 `ALLOWED_ORIGINS`；使用上述 Nginx 同源反代时保持 `lax` 即可。
 - 真实登录未实现：访客会话用 FastAPI 侧 HttpOnly cookie；不引入 NextAuth，因为它依赖 Next.js 服务端运行时，与 `output: "export"` 静态导出冲突。将来要做真实登录，在 FastAPI 侧实现或调整部署形态。

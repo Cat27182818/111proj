@@ -1,0 +1,79 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", ui-sans-serif,
+    system-ui, sans-serif;
+  --font-serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", ui-serif,
+    Georgia, serif;
+
+  --color-paper: #f7f2e8;
+  --color-paper-deep: #efe6d5;
+  --color-card: #fffdf8;
+  --color-ink: #221d18;
+  --color-ink-soft: #5d5448;
+  --color-ink-faint: #8d8273;
+  --color-line: #e2d8c5;
+  --color-accent: #b5432a;
+  --color-accent-strong: #983521;
+  --color-accent-soft: #f5ddd3;
+  --color-moss: #47624b;
+  --color-moss-soft: #dfe8de;
+  --color-calm: #3d5a73;
+  --color-calm-soft: #dde6ee;
+  --color-gold: #8f6a2a;
+  --color-gold-soft: #f1e4c8;
+
+  --shadow-card: 0 1px 0 rgba(34, 29, 24, 0.03), 0 24px 48px -32px rgba(34, 29, 24, 0.28);
+  --shadow-card-hover: 0 1px 0 rgba(34, 29, 24, 0.04), 0 32px 56px -30px rgba(34, 29, 24, 0.36);
+  --shadow-modal: 0 32px 80px -24px rgba(34, 29, 24, 0.45);
+
+  --animate-fade-up: fade-up 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-fade-in: fade-in 0.25s ease-out both;
+  --animate-seal: seal 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
+
+  @keyframes fade-up {
+    from {
+      opacity: 0;
+      transform: translateY(10px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes seal {
+    from {
+      opacity: 0;
+      transform: scale(0.92) rotate(-4deg);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1) rotate(-3deg);
+    }
+  }
+}
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background-color: var(--color-accent);
+    color: var(--color-paper);
+  }
+}

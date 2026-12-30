@@ -74,8 +74,9 @@
 | `ALLOWED_ORIGINS` | CORS 白名单，逗号分隔，不能为 `*`（需携带 cookie） | `http://localhost:3000` |
 | `COOKIE_SECURE` | cookie 是否仅 HTTPS 发送；生产 HTTPS 设为 `true` | `false` |
 | `COOKIE_SAMESITE` | `lax` / `strict` / `none`；`none` 时必须 `COOKIE_SECURE=true` | `lax` |
-| `NEXT_PUBLIC_API_BASE_URL` | 前端请求的后端地址，**构建时固化** | `http://localhost:8000` |
+| `NEXT_PUBLIC_API_BASE_URL` | 前端请求的后端地址，**构建时固化**；线上推荐同源地址，由 Nginx `/api/` 反代 | `http://localhost:8000` |
 | `POSTGRES_USER/PASSWORD/DB` | Compose 中数据库初始化与连接串拼接 | `textlab / textlab / textlab` |
+| `FRONTEND_PORT` / `BACKEND_PORT` | Compose 宿主机端口；后端始终只绑定 `127.0.0.1` | `3000` / `8000`（服务器前端可设 `80`） |
 | `BACKEND_IMAGE` / `FRONTEND_IMAGE` | Compose 使用的镜像名（本地默认 `text-lab-*-:local`；线上由 CI 注入 GHCR 镜像） | `ghcr.io/<owner>/<repo>-backend:latest` |
 
 > **注意**：`NEXT_PUBLIC_*` 在 `next build` 时写进静态产物。更换前端 API 地址必须重新构建前端镜像（`docker compose build frontend` 或在 CI 修改 `vars.NEXT_PUBLIC_API_BASE_URL` 后重新运行工作流）。
@@ -150,10 +151,11 @@ docker compose up --build -d
 docker compose ps                    # db、backend 应为 healthy，frontend 正常启动
 ```
 
-- 前端：<http://localhost:3000>；后端：<http://localhost:8000/api/health>
-- `db`：`postgres:16-alpine`，named volume `pgdata` 持久化，`pg_isready` 健康检查。
+- 前端：<http://localhost:3000>（`FRONTEND_PORT` 可改）；后端：<http://localhost:8000/api/health>（只绑定 `127.0.0.1`）。
+- `db`：`postgres:16-alpine`，named volume `pgdata` 持久化，`pg_isready` 健康检查；不向宿主机暴露端口。
 - `backend`：入口脚本先 `alembic upgrade head`，成功后再 `exec uvicorn ...`；迁移失败容器直接退出；多阶段构建、非 root 用户运行；健康检查打 `/api/health`。
-- `frontend`：多阶段构建，构建参数 `NEXT_PUBLIC_API_BASE_URL` 固化 API 地址，Nginx 托管 `out/` 静态产物，`/text-lab` 映射到 `text-lab.html`。
+- `frontend`：多阶段构建，构建参数 `NEXT_PUBLIC_API_BASE_URL` 固化 API 地址；Nginx 托管 `out/` 静态产物（`/text-lab` 映射到 `text-lab.html`），并把 `/api/` 反向代理到 `backend:8000`。
+- 线上把服务器 `.env` 的 `FRONTEND_PORT` 设为 `80`，`NEXT_PUBLIC_API_BASE_URL` 设为同源地址（如 `http://<服务器IP>`），`ALLOWED_ORIGINS` 设为同一地址：浏览器只访问 80 端口，API 走 `/api/`，cookie 同源，无需开放 3000 / 8000。
 - 验证持久化与幂等：`docker compose restart` 后历史记录仍在；再次 `docker compose up -d` 时迁移已是最新版本，无操作。
 
 ## CI/CD（`.github/workflows/ci-cd.yml`）
@@ -162,7 +164,7 @@ docker compose ps                    # db、backend 应为 healthy，frontend �
 
 1. **test**：PostgreSQL 16 service → 安装后端依赖 → `alembic upgrade head` → `alembic check` → `pytest -q` → `npm ci` → `npm run typecheck` → `npm test` → `npm run build` → 校验 `out/index.html`、`out/text-lab.html` 存在。
 2. **build**（needs test）：用 `docker/build-push-action` 构建前端、后端镜像；仅在 `main` push 时推送到 GHCR：`ghcr.io/<owner>/<repo>-frontend|backend`，打 `latest` 与 commit SHA 标签，启用 `cache-from/to: type=gha`。
-3. **deploy**（needs test+build，仅 `main` push）：配置 SSH → 在服务器 `DEPLOY_PATH` 下导出镜像名并执行 `docker compose pull && docker compose up -d --remove-orphans`（后端启动时自动迁移）→ 轮询服务器本机 `http://127.0.0.1:8000/api/health`，30 次 × 5 秒；超时输出 `docker compose logs --tail=200 backend` 并让任务失败。
+3. **deploy**（needs test+build，仅 `main` push）：校验部署变量 → 配置 SSH → 用本次运行的 `GITHUB_TOKEN` 在服务器执行 `docker login ghcr.io --password-stdin` → 在服务器 `DEPLOY_PATH` 下导出镜像名并执行 `docker compose pull && docker compose up -d --remove-orphans`（后端启动时自动迁移）→ 轮询服务器本机 `http://127.0.0.1:8000/api/health`，30 次 × 5 秒；超时输出 `docker compose logs --tail=200 backend` 并让任务失败。
 
 ### 需要配置的 Secrets / Variables
 
@@ -174,17 +176,28 @@ docker compose ps                    # db、backend 应为 healthy，frontend �
 | Variable | `DEPLOY_USER` | SSH 登录用户（需在 `docker` 组） |
 | Variable | `SSH_HOST_KEY` | 服务器 `known_hosts` 条目（如 `ssh-keyscan -t ed25519 <host>` 输出），用于严格校验主机指纹 |
 | Variable | `DEPLOY_PATH` | 服务器上项目目录（可选，默认 `/opt/text-lab`） |
-| Variable | `NEXT_PUBLIC_API_BASE_URL` | 前端构建时使用的公网 API 地址（可选，默认 `http://localhost:8000`） |
+| Variable | `NEXT_PUBLIC_API_BASE_URL` | 前端构建时使用的公网 API 地址（线上建议同源地址，如 `http://<服务器IP>`，由 Nginx 反代 `/api/`） |
 
 ### 线上架构与服务器准备
 
 ```
-浏览器 ──▶ 前端容器（Nginx 静态站点，:3000→:80） ──▶ 后端容器（FastAPI + Uvicorn，:8000） ──▶ db 容器（PostgreSQL 16，volume）
+浏览器 ──▶ 前端容器（Nginx :80：静态站点 + /api/ 反向代理） ──▶ 后端容器（FastAPI + Uvicorn，127.0.0.1:8000） ──▶ db 容器（PostgreSQL 16，volume）
 ```
 
-- 服务器上提前 clone 本仓库到 `DEPLOY_PATH`（`docker-compose.yml` 与 `.env` 在此目录），`.env` 至少配置 `POSTGRES_*`、`ALLOWED_ORIGINS`（线上前端域名）、`COOKIE_SECURE=true`、`COOKIE_SAMESITE` 等运行时变量。
-- 服务器需预先用有 `read:packages` 权限的凭据登录 GHCR：`docker login ghcr.io`（否则 `docker compose pull` 拉取私有镜像会失败）。
-- 前端若与后端跨站部署（不同站点），需把 `COOKIE_SAMESITE=none`、`COOKIE_SECURE=true`，并把前端完整来源加入 `ALLOWED_ORIGINS`；同站不同端口（如 `localhost:3000` 与 `localhost:8000`）保持默认 `lax` 即可。
+- 服务器准备：安装 Docker Engine 与 Compose v2（Ubuntu 24.04 可直接 `sudo apt-get install -y docker.io docker-compose-v2` 并把部署用户加入 `docker` 组）；把仓库 clone 到 `DEPLOY_PATH`（如 `/opt/text-lab`）；在该目录写入 `.env`，至少配置：
+  ```dotenv
+  POSTGRES_USER=textlab
+  POSTGRES_PASSWORD=<强密码，仅用 URL 安全字符>
+  POSTGRES_DB=textlab
+  ALLOWED_ORIGINS=http://<服务器IP或域名>
+  COOKIE_SECURE=false          # 启用 HTTPS 后改 true
+  COOKIE_SAMESITE=lax
+  FRONTEND_PORT=80
+  NEXT_PUBLIC_API_BASE_URL=http://<服务器IP或域名>
+  ```
+- 云厂商安全组只需放行 `22` 与 `80`（启用 HTTPS 时再放行 `443`）；后端 8000 只绑定服务器回环地址，不对外暴露。
+- 部署用户需能免密执行 `docker`（加入 `docker` 组）；GHCR 登录由 CI 每次部署时用 `GITHUB_TOKEN` 通过 SSH stdin 完成，无需在服务器保存长期令牌。
+- 前端若与后端跨站部署（不同站点），需把 `COOKIE_SAMESITE=none`、`COOKIE_SECURE=true`，并把前端完整来源加入 `ALLOWED_ORIGINS`；使用上述 Nginx 同源反代时保持 `lax` 即可。
 - 真实登录未实现：访客会话用 FastAPI 侧 HttpOnly cookie；不引入 NextAuth，因为它依赖 Next.js 服务端运行时，与 `output: "export"` 静态导出冲突。将来要做真实登录，在 FastAPI 侧实现或调整部署形态。
 
 ## 设计取舍

@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.config import settings
-from app.routers import profile, text_lab
+from app.routers import text_lab
 from app.schemas import HealthOut
 
 logger = logging.getLogger("text_lab")
@@ -92,5 +92,4 @@ def health() -> HealthOut:
     return HealthOut(status="ok")
 
 
-app.include_router(profile.router, prefix="/api/v1", tags=["profile"])
 app.include_router(text_lab.router, prefix="/api/v1", tags=["text-lab"])

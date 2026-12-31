@@ -8,7 +8,7 @@
 
 你是一名全栈工程师。请从零搭建一个可本地运行、可容器化部署、带测试和 CI/CD 的中文文本分析 Web 应用「文字实验室」（text-lab）。项目当前只有「个人主页 + 一个工具页」，但工程链路要完整，结构要便于后续扩展。
 
-**完成标准**：`docker compose up` 一键拉起全栈并自动完成数据库迁移；`pytest` 全绿；GitHub Actions 在 push 到 `main` 时自动跑测试、构建镜像并发布。
+**完成标准**：`docker compose up` 一键拉起后端与数据库并自动完成数据库迁移；`pytest` 全绿；GitHub Actions 在 push 到 `main` 时自动跑测试、构建后端镜像并发布，同时发布前端静态产物。
 
 ---
 
@@ -18,25 +18,25 @@
 |---|---|---|
 | 前端框架 | **Next.js 15（App Router）+ React 19** | `app/` 路由目录；页面默认服务端组件，交互组件顶部标 `"use client"`；导航用 `next/link` + `usePathname()` |
 | 样式 | **Tailwind CSS v4** | 全部样式用 Tailwind 工具类 + CSS 变量主题（`@theme`），不写零散手写 CSS；响应式覆盖手机与桌面 |
-| 前端状态 | **TanStack Query** + **Zustand**（按需） | 服务端数据一律走 TanStack Query，不手工塞进全局 store；跨页全局 UI 状态才用 Zustand；局部状态用 `useState` / `useReducer`；Redux Toolkit 除跨页复杂流程确有必要并写明理由外不引入 |
+| 前端状态 | **TanStack Query** | 服务端数据一律走 TanStack Query；局部状态用 `useState` / `useReducer` |
 | 后端框架 | **FastAPI**（Python 3.12）+ Uvicorn | 接口走 `/api/v1/*`；Pydantic 校验入参和出参；CORS 白名单来自环境变量；统一错误处理 |
 | ORM 与数据访问 | **SQLAlchemy 2.0**（声明式 `DeclarativeBase` + `Mapped` / `mapped_column`） | 模型统一放 `models.py`；`Session` 管理事务；路由不手写 SQL 字符串，复杂统计查询可用 Core 表达式或注明理由的 `text()` |
 | 数据库 | **PostgreSQL 16** + **psycopg 3** 驱动 | 连接串 `postgresql+psycopg://...` 来自 `DATABASE_URL`；同步引擎 + `Session`（路由用 `def`）；时间列统一 `DateTime(timezone=True)` |
 | 数据库迁移 | **Alembic** | 表结构只由 `alembic/versions/` 下的迁移脚本管理，不在启动时 `create_all` / `CREATE TABLE IF NOT EXISTS`；模型改动必须配迁移并与代码同一 PR 提交；执行时机见第 5、6 节 |
 | 测试 | **pytest** | 覆盖接口、业务规则、数据访问；测试库独立，用例级事务回滚，不污染开发库；必须包含失败路径用例 |
-| 容器化 | **Docker + Docker Compose** | 前端、后端、PostgreSQL 三个服务，多阶段构建，健康检查，数据卷持久化，`.dockerignore` |
-| CI/CD | **GitHub Actions** | 见第 6 节：测试（含迁移检查）→ 构建镜像 → 发布；secrets 与 vars 分离，不硬编码服务器信息 |
+| 容器化 | **Docker + Docker Compose** | 后端、PostgreSQL 两个服务，多阶段构建，健康检查，数据卷持久化，`.dockerignore`；`out/` 静态产物由服务器 Nginx 托管并反代 `/api` |
+| CI/CD | **GitHub Actions** | 见第 6 节：测试（含迁移检查）→ 构建后端镜像并发布前端静态产物；secrets 与 vars 分离，不硬编码服务器信息 |
 
 辅助库：文本分析用 `snownlp`（情感）和 `pypinyin`（带声调拼音）；动画可用 `anime.js`（可选）。
 
-**认证边界**：访客会话用 FastAPI 侧的 HttpOnly cookie（`session_id`）。不引入 NextAuth——它依赖 Next.js 服务端运行时，与本项目 `output: "export"` 静态导出冲突；将来要真实登录，在 FastAPI 侧实现或先改部署形态。
+**认证边界**：访客会话用 FastAPI 侧的 HttpOnly cookie（`session_id`）；将来要真实登录，在 FastAPI 侧实现。
 
 ---
 
 ## 2. 功能需求
 
 ### 页面
-1. **`/` 个人主页**：顶部导航（品牌 + 「个人主页 / 文字实验室」高亮切换）、标题与副标题、「作品」卡片（指向 `/text-lab`）、「座右铭 / 正在学习」信息卡。首屏先用前端兜底文案渲染，随后请求 `GET /api/v1/profile` 用后端数据替换；请求失败时保留兜底文案，不白屏、不弹错。
+1. **`/` 个人主页**：顶部导航（品牌 + 「个人主页 / 文字实验室」高亮切换）、标题与副标题、「作品」卡片（指向 `/text-lab`）、「座右铭 / 正在学习」信息卡。文案直接写在前端作为唯一数据源，静态渲染，不请求后端接口，不白屏、不弹错。
 2. **`/text-lab` 文字实验室**：输入区卡片（多行文本框、实时字数统计、提交按钮）+ 结果区卡片（原文、拼音、情感分数、情感判断、右上角「历史记录」按钮）。点击「历史记录」打开弹窗，此时才请求历史接口（`enabled: open`）；弹窗支持关闭按钮、点遮罩、按 Esc 关闭，空列表有占位文案，时间显示为本地时区；分析成功后让历史缓存失效。
 
 ### 核心流程
@@ -46,7 +46,6 @@
 ### 接口契约（统一前缀 `/api/v1`）
 | 方法 | 路径 | 入参 | 返回 |
 |---|---|---|---|
-| GET | `/api/v1/profile` | — | `{heroTitle, heroSubtitle, featuredWork:{kicker,title,copy,linkLabel}, identity:{motto,learning}}` |
 | POST | `/api/v1/analyze` | JSON `{text: string}`，非空，≤ 5000 字 | `{text, score, label, pinyin, created_at}`，首次访问设置 `session_id` cookie |
 | GET | `/api/v1/history` | 查询参数 `limit`（默认 10） | 当前会话记录数组：`[{id, text, score, label, created_at}]`，**用显式字段列表，不要返回 `session_id`** |
 | GET | `/api/health` | — | `{status:"ok"}`，给容器健康检查和发布探活（不带版本前缀，不查库） |
@@ -88,8 +87,6 @@ project/
 │  ├─ lib/
 │  │  ├─ api.ts                    # fetch 封装：基址、超时、错误规范化
 │  │  └─ query-client.ts           # QueryClient 配置
-│  ├─ stores/                      # Zustand store（出现跨页全局 UI 状态才新增）
-│  ├─ Dockerfile
 │  └─ package.json
 ├─ backend/
 │  ├─ app/
@@ -98,7 +95,7 @@ project/
 │  │  ├─ db.py                     # engine、SessionLocal、get_db 依赖、Base
 │  │  ├─ models.py                 # SQLAlchemy 模型
 │  │  ├─ schemas.py                # Pydantic 请求 / 响应模型（出参显式列字段）
-│  │  ├─ routers/                  # profile.py、text_lab.py
+│  │  ├─ routers/                  # text_lab.py
 │  │  ├─ services/                 # analysis.py（纯函数）、history.py（业务与事务）
 │  │  └─ session.py                # cookie 会话逻辑
 │  ├─ alembic/
@@ -109,7 +106,7 @@ project/
 │  ├─ requirements.txt             # 或 pyproject.toml（锁版本）
 │  ├─ .env.example
 │  └─ Dockerfile
-├─ docker-compose.yml              # frontend + backend + db，含健康检查与启动依赖
+├─ docker-compose.yml              # backend + db，含健康检查与启动依赖
 ├─ .github/workflows/ci-cd.yml
 ├─ .env.example
 ├─ .gitignore                      # 忽略 node_modules、.venv、.next、out、.env*（放行 *.example）
@@ -139,17 +136,17 @@ project/
   8. `/api/v1/health` 返回 200；
   9. 空库 `alembic upgrade head` 后 `history` 表与索引存在（可用 `alembic check` 或查 `information_schema`）。
 - 配置 `pytest.ini`（或 `pyproject.toml` 的 `[tool.pytest.ini_options]`），保证仓库根或 `backend/` 下都能直接运行 `pytest`。
-- 前端至少保证 `npm run build`（或 `tsc --noEmit`）在 CI 通过；前端测试用 Vitest 覆盖 mapper / 关键工具函数即可，不强制。
+- 前端在 CI 执行 `npm run build` 产出 `out/` 并校验产物存在，作为静态产物发布（仅构建一次）；前端测试用 Vitest 覆盖 mapper / 关键工具函数即可，不强制。
 
 ---
 
 ## 5. 容器化要求（Docker）
 
-- `docker-compose.yml` 三个服务：`db`（`postgres:16-alpine`，named volume，`pg_isready` 健康检查）、`backend`（`depends_on: db (condition: service_healthy)`，健康检查打 `/api/health`）、`frontend`（依赖 backend）。
+- `docker-compose.yml` 两个服务：`db`（`postgres:16-alpine`，named volume，`pg_isready` 健康检查）、`backend`（`depends_on: db (condition: service_healthy)`，健康检查打 `/api/health`）。`out/` 静态产物由服务器 Nginx 托管，Nginx 同时反代 `/api` 到后端。
 - 后端镜像入口先执行 `alembic upgrade head`，成功后再 `exec uvicorn app.main:app --host 0.0.0.0 --port 8000`；迁移失败直接退出。
-- 后端 Dockerfile 多阶段构建、非 root 运行；前端构建参数接收 `NEXT_PUBLIC_API_BASE_URL`。
-- `.env.example` 列出 `DATABASE_URL`、`TEST_DATABASE_URL`、`ALLOWED_ORIGINS`、`NEXT_PUBLIC_API_BASE_URL`、`POSTGRES_*` 示例值；真实值放 `.env`（已 gitignore）。
-- `docker compose up --build` 后：前端可用、分析能落库、重启容器数据还在、迁移可重复执行（已是最新版本时无操作）。
+- 后端 Dockerfile 多阶段构建、非 root 运行；前端构建时通过 `NEXT_PUBLIC_API_BASE_URL` 注入 API 地址（构建时固化）。
+- `.env.example` 列出 `DATABASE_URL`、`TEST_DATABASE_URL`、`ALLOWED_ORIGINS`、`NEXT_PUBLIC_API_BASE_URL`（仅前端构建时使用）、`POSTGRES_*` 示例值；真实值放 `.env`（已 gitignore）。
+- `docker compose up --build` 后：后端与数据库可用、配合静态托管的前端可完成分析并落库、重启容器数据还在、迁移可重复执行（已是最新版本时无操作）。
 - `.dockerignore` 排除 `node_modules`、`.venv`、`.next`、`__pycache__`。
 
 ---
@@ -158,33 +155,33 @@ project/
 
 单个工作流 `.github/workflows/ci-cd.yml`，`push` 到 `main` 及 PR 触发：
 
-1. **test**：起 PostgreSQL service 容器 → 安装后端依赖 → `alembic upgrade head` → `alembic check`（模型与迁移不一致则失败）→ `pytest` → `npm ci` → `npm run build` 校验产物存在。
-2. **build**：通过测试后构建前端、后端镜像（`docker/build-push-action`），推送 GHCR（`ghcr.io/<owner>/<repo>-frontend|backend`），打 `latest` 与 commit SHA 标签，启用 `cache-from/to: type=gha`。
-3. **deploy**：仅 `main` 且前面任务成功；用 `secrets.SSH_PRIVATE_KEY`、`vars.DEPLOY_HOST`、`vars.DEPLOY_USER`、`vars.SSH_HOST_KEY` 连接服务器，执行 `docker compose pull && docker compose up -d`（后端启动时自动迁移），轮询 `/api/health` 探活，失败输出日志并让任务失败。
+1. **test**：起 PostgreSQL service 容器 → 安装后端依赖 → `alembic upgrade head` → `alembic check`（模型与迁移不一致则失败）→ `pytest` → `npm ci` → `npm run build` 校验 `out/` 存在并上传为静态产物（前端仅构建一次）。
+2. **build**：通过测试后构建后端镜像（`docker/build-push-action`），推送 GHCR（`ghcr.io/<owner>/<repo>-backend`），打 `latest` 与 commit SHA 标签，启用 `cache-from/to: type=gha`；前端沿用 test 阶段的 `out/` 静态产物。
+3. **deploy**：仅 `main` 且前面任务成功；用 `secrets.SSH_PRIVATE_KEY`、`vars.DEPLOY_HOST`、`vars.DEPLOY_USER`、`vars.SSH_HOST_KEY` 连接服务器，执行 `docker compose pull && docker compose up -d`（后端启动时自动迁移），轮询 `/api/health` 探活，失败输出日志并让任务失败；同步 `out/` 到服务器 Nginx 静态目录，由 Nginx 反代 `/api` 到后端。
 4. `permissions: contents: read, packages: write`；`concurrency` 保证同分支不并发发布；不把密钥写进仓库或脚本。
 
 ---
 
 ## 7. 纪律
 
-- 数据访问走 SQLAlchemy 2.0 + Alembic（见第 1 节）：禁止路由里直接 `psycopg.connect()` 拼 SQL（迁移脚本、注明理由的复杂统计查询除外）。
-- 不引入未列出的重型框架（Prisma、NextAuth 等）；不把服务端数据复制进 Zustand 或组件间全局变量。
-- 前端组件不直接 `fetch`，请求集中在 `features/<domain>/api.ts`；不硬编码服务器 IP、密码、密钥。
-- 不保留两份依赖清单；不保留两份互相漂移的文案数据源。
-- 不跳过失败路径（空输入、非法输入、后端不可用、空历史）。
+- 数据访问走 SQLAlchemy 2.0 + Alembic（见第 1 节）：路由经 Session 与 ORM/Core 表达式访问数据库（迁移脚本、注明理由的复杂统计查询除外）。
+- 前端组件不直接 `fetch`，请求集中在 `features/<domain>/api.ts`；服务端数据只由 TanStack Query 管理。
+- 服务器地址、密码、密钥全部由环境变量注入。
+- 依赖清单与文案数据源各保持唯一。
+- 覆盖失败路径（空输入、非法输入、后端不可用、空历史）。
 - 不交付跑不起来的东西：交付前自查第 8 节。
 
 ---
 
 ## 8. 交付前自查清单
 
-- [ ] `docker compose up --build` 全栈可用；`db`、`backend` 为 healthy；空库启动自动迁移到最新版本
+- [ ] `docker compose up --build` 后端与数据库可用；`db`、`backend` 为 healthy；空库启动自动迁移到最新版本；`out/` 经 Nginx 托管可访问
 - [ ] `pytest` 全绿，第 4 节 9 类用例齐全，事务回滚、不触碰开发库
 - [ ] `alembic upgrade head` 与 `alembic check` 通过；`downgrade` 至少可回退一步
-- [ ] `npm run build` 成功；`/` 与 `/text-lab` 正常渲染，后端挂掉时首页仍有兜底内容
+- [ ] `npm run build` 成功产出 `out/`；`/` 为纯静态文案，后端挂掉时仍正常渲染；`/text-lab` 正常渲染
 - [ ] 分析结果字段齐全；刷新后历史仍在；两个浏览器会话互不可见；分析成功后历史缓存刷新
 - [ ] `history` 接口响应不含 `session_id`
 - [ ] 重启容器后数据不丢；`/api/health` 返回 200
-- [ ] 组件内无直接 `fetch`，服务端数据全走 TanStack Query，未出现无理由的全局 store
+- [ ] 组件内无直接 `fetch`，服务端数据全走 TanStack Query
 - [ ] CI/CD 工作流语法正确、任务依赖清晰、密钥全部来自 secrets/vars
-- [ ] README 写清：本地启动、环境变量、测试与迁移命令、Docker 用法、CI/CD 所需 secrets/vars、线上架构说明
+- [ ] README 写清：本地启动、环境变量、测试与迁移命令、Docker 用法、Nginx 静态托管与反代配置、CI/CD 所需 secrets/vars、线上架构说明

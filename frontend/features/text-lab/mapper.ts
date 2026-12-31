@@ -4,36 +4,24 @@ import type {
   HistoryItem,
   HistoryItemDto,
   SentimentLabel,
-  SentimentTone,
 } from "./types";
 
-export const SENTIMENT_LABELS: readonly SentimentLabel[] = ["偏积极", "偏消极", "中性"];
+const SENTIMENT_LABELS: readonly string[] = ["偏积极", "偏消极", "中性"];
 
-export function isSentimentLabel(value: unknown): value is SentimentLabel {
-  return typeof value === "string" && (SENTIMENT_LABELS as readonly string[]).includes(value);
+export function clampScore(value: number): number {
+  return Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
 }
 
 export function normalizeLabel(value: string): SentimentLabel {
-  return isSentimentLabel(value) ? value : "中性";
-}
-
-export function clampScore(value: number): number {
-  if (!Number.isFinite(value)) return 0;
-  return Math.min(1, Math.max(0, value));
-}
-
-export function scorePercent(value: number): number {
-  return Math.round(clampScore(value) * 100);
+  return SENTIMENT_LABELS.includes(value) ? (value as SentimentLabel) : "中性";
 }
 
 export function formatScore(value: number): string {
   return clampScore(value).toFixed(2);
 }
 
-export function sentimentTone(label: SentimentLabel): SentimentTone {
-  if (label === "偏积极") return "positive";
-  if (label === "偏消极") return "negative";
-  return "neutral";
+export function scorePercent(value: number): number {
+  return Math.round(clampScore(value) * 100);
 }
 
 export function labelDescription(label: SentimentLabel): string {
@@ -69,16 +57,13 @@ export function mapAnalyzeResponse(dto: AnalyzeResponseDto): AnalyzeResult {
   };
 }
 
-export function mapHistoryItem(dto: HistoryItemDto): HistoryItem {
-  return {
+export function mapHistoryResponse(dtos: HistoryItemDto[]): HistoryItem[] {
+  if (!Array.isArray(dtos)) return [];
+  return dtos.map((dto) => ({
     id: dto.id,
     text: dto.text,
     score: clampScore(dto.score),
     label: normalizeLabel(dto.label),
     createdAt: dto.created_at,
-  };
-}
-
-export function mapHistoryResponse(dtos: HistoryItemDto[]): HistoryItem[] {
-  return Array.isArray(dtos) ? dtos.map(mapHistoryItem) : [];
+  }));
 }

@@ -20,7 +20,7 @@ export class ApiError extends Error {
 type QueryValue = string | number | boolean | undefined | null;
 
 export interface ApiFetchOptions {
-  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  method?: "GET" | "POST";
   body?: unknown;
   query?: Record<string, QueryValue>;
   timeoutMs?: number;

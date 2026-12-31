@@ -1,7 +1,5 @@
 export type SentimentLabel = "偏积极" | "偏消极" | "中性";
 
-export type SentimentTone = "positive" | "neutral" | "negative";
-
 /** 后端 /api/v1/analyze 原始响应（snake_case） */
 export interface AnalyzeResponseDto {
   text: string;

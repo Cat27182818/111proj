@@ -3,13 +3,11 @@ import { describe, expect, it } from "vitest";
 import {
   clampScore,
   formatScore,
-  isSentimentLabel,
   labelDescription,
   mapAnalyzeResponse,
   mapHistoryResponse,
   normalizeLabel,
   scorePercent,
-  sentimentTone,
 } from "../features/text-lab/mapper";
 
 describe("text-lab mapper", () => {
@@ -48,16 +46,11 @@ describe("text-lab mapper", () => {
   });
 
   it("normalizes labels and guards unknown values", () => {
-    expect(isSentimentLabel("偏积极")).toBe(true);
-    expect(isSentimentLabel("开心")).toBe(false);
     expect(normalizeLabel("偏消极")).toBe("偏消极");
     expect(normalizeLabel("unknown")).toBe("中性");
   });
 
-  it("maps tone and description for each label", () => {
-    expect(sentimentTone("偏积极")).toBe("positive");
-    expect(sentimentTone("偏消极")).toBe("negative");
-    expect(sentimentTone("中性")).toBe("neutral");
+  it("describes each label", () => {
     expect(labelDescription("偏积极")).toContain("积极");
     expect(labelDescription("偏消极")).toContain("低落");
     expect(labelDescription("中性")).toContain("均衡");

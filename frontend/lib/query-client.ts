@@ -1,6 +1,6 @@
 import { QueryClient } from "@tanstack/react-query";
 
-export function makeQueryClient(): QueryClient {
+export function createQueryClient(): QueryClient {
   return new QueryClient({
     defaultOptions: {
       queries: {
@@ -13,17 +13,4 @@ export function makeQueryClient(): QueryClient {
       },
     },
   });
-}
-
-let browserQueryClient: QueryClient | undefined;
-
-// 浏览器端复用同一个 QueryClient；服务端渲染时每次新建，避免请求间串数据。
-export function getQueryClient(): QueryClient {
-  if (typeof window === "undefined") {
-    return makeQueryClient();
-  }
-  if (!browserQueryClient) {
-    browserQueryClient = makeQueryClient();
-  }
-  return browserQueryClient;
 }

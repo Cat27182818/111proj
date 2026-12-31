@@ -35,7 +35,6 @@ jobs:
       DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/textlab_test
       TEST_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/textlab_test
       ALLOWED_ORIGINS: http://localhost:3000
-      NEXT_PUBLIC_API_BASE_URL: http://localhost:8000
       NEXT_TELEMETRY_DISABLED: "1"
     steps:
       - uses: actions/checkout@v4
@@ -83,23 +82,25 @@ jobs:
 
       - name: Build frontend
         working-directory: frontend
+        env:
+          # 静态产物里会固化 API 地址；线上同源地址由 Nginx /api/ 反代到后端
+          NEXT_PUBLIC_API_BASE_URL: ${{ vars.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000' }}
         run: npm run build
 
       - name: Verify static export output
         working-directory: frontend
         run: test -f out/index.html && test -f out/text-lab.html
 
+      - name: Upload static export
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-out
+          path: frontend/out
+          if-no-files-found: error
+
   build:
     needs: test
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - service: frontend
-            context: ./frontend
-          - service: backend
-            context: ./backend
     steps:
       - uses: actions/checkout@v4
 
@@ -117,18 +118,16 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push ${{ matrix.service }} image
+      - name: Build and push backend image
         uses: docker/build-push-action@v6
         with:
-          context: ${{ matrix.context }}
+          context: ./backend
           push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           tags: |
-            ${{ env.IMAGE_PREFIX }}-${{ matrix.service }}:latest
-            ${{ env.IMAGE_PREFIX }}-${{ matrix.service }}:${{ github.sha }}
-          build-args: |
-            NEXT_PUBLIC_API_BASE_URL=${{ vars.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000' }}
-          cache-from: type=gha,scope=${{ matrix.service }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+            ${{ env.IMAGE_PREFIX }}-backend:latest
+            ${{ env.IMAGE_PREFIX }}-backend:${{ github.sha }}
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
 
   deploy:
     needs: [test, build]
@@ -138,9 +137,12 @@ jobs:
       DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
       DEPLOY_USER: ${{ vars.DEPLOY_USER }}
       DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/opt/text-lab' }}
+      STATIC_DIR: ${{ vars.STATIC_DIR || '/var/www/text-lab' }}
       # 默认直接从 GHCR 拉取；服务器访问 GHCR 受限时可设为镜像前缀（如 ghcr.nju.edu.cn）
       IMAGE_REGISTRY: ${{ vars.IMAGE_REGISTRY || 'ghcr.io' }}
     steps:
+      - uses: actions/checkout@v4
+
       - name: Validate deployment configuration
         env:
           SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
@@ -170,18 +172,36 @@ jobs:
           printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/deploy_key"
           chmod 600 "$HOME/.ssh/deploy_key"
           printf '%s\n' "$SSH_HOST_KEY" > "$HOME/.ssh/known_hosts"
-          chmod 644 "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+          cat >> "$HOME/.ssh/config" <<EOF
+          Host deploy
+            HostName ${DEPLOY_HOST}
+            User ${DEPLOY_USER}
+            IdentityFile $HOME/.ssh/deploy_key
+            UserKnownHostsFile $HOME/.ssh/known_hosts
+            StrictHostKeyChecking yes
+            ConnectTimeout 15
+          EOF
+          chmod 600 "$HOME/.ssh/config"
+
+      - name: Download static export
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-out
+          path: out
+
+      - name: Sync static files to server Nginx directory
+        run: |
+          tar -C out -czf - . | ssh deploy \
+            "mkdir -p '${STATIC_DIR}' && find '${STATIC_DIR}' -mindepth 1 -delete && tar -C '${STATIC_DIR}' -xzf -"
+
+      - name: Sync docker-compose.yml
+        run: ssh deploy "cat > '${DEPLOY_PATH}/docker-compose.yml'" < docker-compose.yml
 
       - name: Log in to GHCR on server
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          printf '%s' "$GITHUB_TOKEN" | ssh -i "$HOME/.ssh/deploy_key" \
-            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
-            -o StrictHostKeyChecking=yes \
-            -o ConnectTimeout=15 \
-            "${DEPLOY_USER}@${DEPLOY_HOST}" \
-            "docker login ghcr.io -u '${GITHUB_ACTOR}' --password-stdin"
+        run: printf '%s' "$GITHUB_TOKEN" | ssh deploy "docker login ghcr.io -u '${GITHUB_ACTOR}' --password-stdin"
 
       - name: Pull images and restart services
         run: |
@@ -191,18 +211,12 @@ jobs:
           else
             PULL_PREFIX="${IMAGE_REGISTRY%/}/${GITHUB_REPOSITORY,,}"
           fi
-          ssh -i "$HOME/.ssh/deploy_key" \
-            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
-            -o StrictHostKeyChecking=yes \
-            -o ConnectTimeout=15 \
-            "${DEPLOY_USER}@${DEPLOY_HOST}" \
-            "cd '${DEPLOY_PATH}' && export BACKEND_IMAGE='${PULL_PREFIX}-backend:latest' FRONTEND_IMAGE='${PULL_PREFIX}-frontend:latest' && timeout 480 docker compose pull && docker compose up -d --remove-orphans"
+          ssh deploy "cd '${DEPLOY_PATH}' && export BACKEND_IMAGE='${PULL_PREFIX}-backend:latest' && timeout 480 docker compose pull && docker compose up -d --remove-orphans"
 
       - name: Wait for /api/health
         run: |
-          SSH_CMD=(ssh -i "$HOME/.ssh/deploy_key" -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o StrictHostKeyChecking=yes -o ConnectTimeout=15 "${DEPLOY_USER}@${DEPLOY_HOST}")
           for attempt in $(seq 1 30); do
-            if "${SSH_CMD[@]}" "curl -fsS --max-time 3 http://127.0.0.1:8000/api/health" 2>/dev/null | grep -q '"status":"ok"'; then
+            if ssh deploy "curl -fsS --max-time 3 http://127.0.0.1:8000/api/health" 2>/dev/null | grep -q '"status":"ok"'; then
               echo "后端健康检查通过（第 ${attempt} 次尝试）"
               exit 0
             fi
@@ -210,5 +224,5 @@ jobs:
             sleep 5
           done
           echo "::error::后端健康检查超时，输出最近日志"
-          "${SSH_CMD[@]}" "cd '${DEPLOY_PATH}' && docker compose logs --tail=200 backend" || true
+          ssh deploy "cd '${DEPLOY_PATH}' && docker compose logs --tail=200 backend" || true
           exit 1

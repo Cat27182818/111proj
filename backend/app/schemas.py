@@ -4,39 +4,12 @@ from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from pydantic.alias_generators import to_camel
 
 from app.services.analysis import SentimentLabel
 
 
 class HealthOut(BaseModel):
     status: Literal["ok"] = "ok"
-
-
-class CamelModel(BaseModel):
-    """个人主页接口使用 camelCase 字段名，与前端契约一致。"""
-
-    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
-
-
-class FeaturedWorkOut(CamelModel):
-    kicker: str
-    title: str
-    # 对外字段名是 copy；避免与 BaseModel.copy 同名触发告警
-    copy_text: str = Field(serialization_alias="copy", validation_alias="copy")
-    link_label: str
-
-
-class IdentityOut(CamelModel):
-    motto: str
-    learning: str
-
-
-class ProfileOut(CamelModel):
-    hero_title: str
-    hero_subtitle: str
-    featured_work: FeaturedWorkOut
-    identity: IdentityOut
 
 
 class AnalyzeRequest(BaseModel):
